@@ -92,7 +92,8 @@ no histórico.
 HelpDesk/
 ├── app/
 │   ├── __init__.py        # Application Factory
-│   ├── extensions.py      # db, login_manager, csrf (+ chaves estrangeiras do SQLite)
+│   ├── extensions.py      # db, migrate, login_manager, csrf (+ chaves estrangeiras do SQLite)
+│   ├── migracoes.py       # Apoio ao Flask-Migrate (migração segura no SQLite, trava do create_all)
 │   ├── models.py          # User, Chamado, HistoricoChamado e constantes
 │   ├── services.py        # Regras de negócio dos chamados (atribuição atômica)
 │   ├── forms.py           # Formulários (cadastro, login, chamado, comentário, solução)
@@ -119,6 +120,10 @@ HelpDesk/
 │   ├── test_auth.py       # Testes da Etapa 2
 │   ├── test_chamados.py   # Testes da Etapa 3
 │   ├── test_indicadores_puros.py  # Testes das funções de indicadores (sem banco)
+│   ├── test_migracoes.py          # Flask-Migrate, AUTO_CREATE_TABLES e chaves estrangeiras (Etapa 5)
+│   ├── test_migracao_segura.py    # Migração segura no SQLite e grupo "flask db" (sqlite3/Click, sem SQLAlchemy)
+│   ├── test_migracoes_puros.py    # Detecção de "flask db" e leitura do AUTO_CREATE_TABLES (sem banco)
+│   ├── test_sqlite_recriacao.py   # Comportamento do SQLite ao recriar tabelas com chaves ligadas
 │   └── test_dashboards.py # Testes dos dashboards (Etapa 4)
 ├── config.py
 ├── run.py
@@ -242,8 +247,26 @@ vazios, HTML escapado, permissões inalteradas e limite de consultas SQL por das
 
 ## Limitações conhecidas
 
-- Sem migrações de banco (o projeto usa `db.create_all()`); mudanças futuras em tabelas
-  existentes exigirão uma ferramenta como Flask-Migrate/Alembic.
+- Migrações de banco (Etapa 5, em andamento): o Flask-Migrate já está integrado
+  (`render_as_batch=True`, pasta `migrations/` na raiz), mas **ainda não existe nenhuma
+  migração** e o projeto continua usando `db.create_all()` (opção `AUTO_CREATE_TABLES`, ligada
+  por padrão). Faça cópia de `instance\helpdesk.db` antes de qualquer `flask db`.
+  - **Antes de `flask db migrate/upgrade/stamp`, defina `AUTO_CREATE_TABLES=0`** no `.env`.
+    É a forma explícita de impedir o `create_all()`. Como apoio, o app também o pula quando a
+    linha de comando parece `flask ... db ...`, mas isso é só uma dica (não vale para chamadas
+    dentro do mesmo processo, scripts ou wrappers). Se a dica falhar, `migrate`, `revision`,
+    `upgrade`, `downgrade`, `stamp` e `check` **recusam** rodar e explicam o motivo.
+  - **Chaves estrangeiras:** `flask db upgrade/downgrade` rodam com `PRAGMA foreign_keys=OFF`
+    só durante a migração (com ligadas, recriar `chamados` em lote apagaria o
+    `historico_chamados` por `ON DELETE CASCADE`, sem erro). Antes de executar, o app confirma
+    que as chaves foram desligadas (senão não executa nada); depois, restaura e confirma
+    `foreign_keys=ON`, e roda `PRAGMA foreign_key_check`: qualquer violação faz o comando
+    terminar com erro, sem declarar sucesso. Os demais comandos `flask db ...` não mexem nas
+    chaves.
+  - **Limites:** o SQLite não desfaz alterações de esquema de forma confiável, então a
+    verificação *detecta* o problema; a recuperação é restaurar o backup. Chamadas
+    programáticas a `flask_migrate.upgrade()` não passam por essa proteção: use
+    `with migracao_segura(AcessoSQLAlchemy(app, db)):` (`app/migracoes.py`).
 - Listas sem paginação.
 - Sem edição ou cancelamento de chamados, reabertura, anexos ou notificações.
 - Sem limite de tentativas de login, recuperação de senha ou confirmação de e-mail.
