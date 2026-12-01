@@ -9,8 +9,9 @@ import os
 
 from flask import Flask
 
-from app.extensions import csrf, db, login_manager
-from config import DEFAULT_SECRET_KEY, Config
+from app.extensions import csrf, db, login_manager, migrate
+from app.migracoes import AcessoSQLAlchemy, deve_criar_tabelas, proteger_comandos_db
+from config import BASE_DIR, DEFAULT_SECRET_KEY, Config
 
 
 def create_app(config_class=Config):
@@ -27,6 +28,12 @@ def create_app(config_class=Config):
 
     # Extensões
     db.init_app(app)
+    # render_as_batch: o SQLite quase não tem ALTER TABLE; as migrações geradas
+    # usam batch_alter_table (recria a tabela). A pasta fica na raiz do projeto,
+    # independente do diretório de onde o comando "flask db" é executado.
+    migrate.init_app(
+        app, db, directory=str(BASE_DIR / "migrations"), render_as_batch=True
+    )
     login_manager.init_app(app)
     csrf.init_app(app)
 
@@ -66,7 +73,18 @@ def create_app(config_class=Config):
 
     # Cria as tabelas que ainda não existem. Tabelas existentes (como
     # "usuarios") NÃO são alteradas nem apagadas.
-    with app.app_context():
-        db.create_all()
+    # Controlado por AUTO_CREATE_TABLES (config.py) e ignorado quando a linha de
+    # comando parece ser "flask db ..." (apenas uma dica: o Alembic precisa
+    # encontrar o banco como ele está, sem tabelas criadas por fora).
+    criar_tabelas = deve_criar_tabelas(app.config)
+    if criar_tabelas:
+        with app.app_context():
+            db.create_all()
+
+    # Protege "flask db": upgrade/downgrade rodam com as chaves estrangeiras
+    # desligadas só durante a migração e com verificação depois; e os comandos
+    # que dependem do banco "limpo" recusam rodar se o create_all já executou
+    # (caso a dica da linha de comando tenha falhado). Veja app/migracoes.py.
+    proteger_comandos_db(app, AcessoSQLAlchemy(app, db), create_all_executado=criar_tabelas)
 
     return app
